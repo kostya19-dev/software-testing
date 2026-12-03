@@ -26,8 +26,9 @@ help:
 	  'make up-mock          поднять стенд: клиника + mock-сервер ЮKassa (payments.mode=mock)' \
 	  'make up-real          поднять стенд: клиника + api.yookassa.ru (payments.mode=real, нужен .env)' \
 	  'make e2e-mock         стенд с mock, контрактные тесты провайдера и E2E клиники' \
-	  'make e2e-real         то же с реальной ЮKassa' \
-	  'make pipeline         весь пайплайн локально: check, e2e-mock, e2e-real (если есть .env)' \
+	  'make e2e-real         то же с реальной ЮKassa (нужен .env)' \
+	  'make contract-real    контракт api.yookassa.ru; без .env — часть, доступная без магазина' \
+	  'make pipeline         весь пайплайн локально: check, e2e-mock, e2e-real или contract-real' \
 	  'make demo-mock        стенд для демонстрации с mock, адреса GUI и mock' \
 	  'make demo-real        стенд для демонстрации с реальной ЮKassa' \
 	  'make load-setup       образы для нагрузочного теста ЛР4' \
@@ -69,7 +70,7 @@ contract-mock:
 	PROVIDER_URL=$(MOCK_URL)/v3 PROVIDER_SHOP_ID=100500 PROVIDER_SECRET_KEY=test_mock_secret_key \
 	  $(GOTESTSUM) --junitfile $(REPORTS)/mock/contract.xml --format testdox -- -count=1 -v ./contract/
 
-contract-real: need-real
+contract-real:
 	mkdir -p $(REPORTS)/real
 	PROVIDER_URL=$(REAL_URL) PROVIDER_SHOP_ID=$$YOOKASSA_SHOP_ID PROVIDER_SECRET_KEY=$$YOOKASSA_SECRET_KEY \
 	  $(GOTESTSUM) --junitfile $(REPORTS)/real/contract.xml --format testdox -- -count=1 -v ./contract/
@@ -88,7 +89,8 @@ e2e-real: need-real up-real contract-real
 
 pipeline: check e2e-mock
 	@if [ -n "$$YOOKASSA_SHOP_ID" ]; then $(MAKE) --no-print-directory e2e-real; \
-	  else echo 'e2e-real пропущен: нет .env с ключами тестового магазина'; fi
+	  else echo 'e2e-real пропущен: нет .env, проверяю контракт ЮKassa без ключей'; \
+	  $(MAKE) --no-print-directory contract-real; fi
 	$(MAKE) --no-print-directory down
 
 demo-mock: up-mock

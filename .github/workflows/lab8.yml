@@ -63,45 +63,44 @@ jobs:
           go-version-file: project/VitaLineClinic/go.mod
           cache-dependency-path: lab8/go.mod
 
-      - name: Decide whether the mode can run
+      - name: Decide what the mode can run
         id: gate
         run: |
-          if [ "${{ matrix.mode }}" = real ] && [ -z "$YOOKASSA_SHOP_ID" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=E2E real skipped::Нет секретов YOOKASSA_SHOP_ID / YOOKASSA_SECRET_KEY тестового магазина"
-            echo "### E2E с реальной ЮKassa пропущен: не заданы секреты YOOKASSA_SHOP_ID / YOOKASSA_SECRET_KEY" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ matrix.mode }}" = real ] && [ -z "$YOOKASSA_SHOP_ID" -o -z "$YOOKASSA_SECRET_KEY" ]; then
+            echo "stand=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=E2E real without a shop::Нет секретов YOOKASSA_SHOP_ID / YOOKASSA_SECRET_KEY: проверяется контракт api.yookassa.ru, доступный без магазина; стенд и E2E пропущены"
+            echo "### Реальная ЮKassa без ключей магазина: контракт api.yookassa.ru без авторизации, стенд и E2E пропущены" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "stand=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Start stand (payments.mode=${{ matrix.mode }})
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.stand == 'true'
         run: make up-${{ matrix.mode }}
 
       - name: Contract tests of the provider (${{ matrix.mode }})
-        if: steps.gate.outputs.run == 'true'
         run: make contract-${{ matrix.mode }}
 
       - name: E2E scenario "pay for an appointment"
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.stand == 'true'
         run: make test-e2e MODE=${{ matrix.mode }}
 
       - name: Requests the clinic sent to the mock
-        if: ${{ always() && matrix.mode == 'mock' && steps.gate.outputs.run == 'true' }}
+        if: ${{ always() && matrix.mode == 'mock' && steps.gate.outputs.stand == 'true' }}
         run: |
           mkdir -p reports/mock
           curl -fsS 'http://localhost:19095/__mock/requests?limit=500' > reports/mock/mock-requests.json || true
           curl -fsS 'http://localhost:19095/__mock/stats' > reports/mock/mock-stats.json || true
 
       - name: Stand logs
-        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        if: ${{ always() && steps.gate.outputs.stand == 'true' }}
         run: |
           mkdir -p reports/${{ matrix.mode }}
           docker compose --profile mock logs --no-color > reports/${{ matrix.mode }}/stand.log 2>&1 || true
           grep -m1 'payments configured' reports/${{ matrix.mode }}/stand.log || true
 
       - name: Test summary
-        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        if: ${{ always() }}
         run: |
           {
             echo "### E2E и контракт: режим ${{ matrix.mode }}"
@@ -118,7 +117,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload reports
-        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: lab8-e2e-${{ matrix.mode }}-${{ github.run_id }}
@@ -127,7 +126,7 @@ jobs:
           retention-days: 14
 
       - name: Stop stand
-        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        if: ${{ always() && steps.gate.outputs.stand == 'true' }}
         run: make down
 
   load:

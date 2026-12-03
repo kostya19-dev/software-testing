@@ -26,6 +26,11 @@ func TestMockFollowsContract(t *testing.T) {
 	contract.Run(t, contract.Provider{BaseURL: server.URL + "/v3", ShopID: "100500", SecretKey: "secret"})
 }
 
+func TestMockFollowsPublicContract(t *testing.T) {
+	_, server := newTestServer(t)
+	contract.RunPublic(t, contract.Provider{BaseURL: server.URL + "/v3"})
+}
+
 func createPayment(t *testing.T, base, key, value string) map[string]any {
 	t.Helper()
 	body, _ := json.Marshal(contract.PaymentBody(value))

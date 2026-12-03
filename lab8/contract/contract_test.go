@@ -10,5 +10,11 @@ func TestProviderContract(t *testing.T) {
 	if base == "" {
 		t.Skip("PROVIDER_URL is not set")
 	}
-	Run(t, Provider{BaseURL: base, ShopID: os.Getenv("PROVIDER_SHOP_ID"), SecretKey: os.Getenv("PROVIDER_SECRET_KEY")})
+	p := Provider{BaseURL: base, ShopID: os.Getenv("PROVIDER_SHOP_ID"), SecretKey: os.Getenv("PROVIDER_SECRET_KEY")}
+	if p.ShopID == "" || p.SecretKey == "" {
+		t.Log("shop credentials are not set: checking the part of the contract available without a shop")
+		RunPublic(t, p)
+		return
+	}
+	Run(t, p)
 }

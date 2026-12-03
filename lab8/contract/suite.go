@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"testing"
@@ -18,12 +19,23 @@ type Provider struct {
 	SecretKey string
 }
 
+type credentials int
+
+const (
+	validCredentials credentials = iota
+	wrongCredentials
+	noCredentials
+)
+
+const unknownPaymentID = "2f000000-000f-5000-9000-000000000000"
+
 type response struct {
-	Status int
-	Body   map[string]any
+	Status      int
+	ContentType string
+	Body        map[string]any
 }
 
-func (p Provider) do(t *testing.T, method, path, key string, body any, auth bool) response {
+func (p Provider) do(t *testing.T, method, path, key string, body any, creds credentials) response {
 	t.Helper()
 	var payload io.Reader
 	if body != nil {
@@ -34,10 +46,12 @@ func (p Provider) do(t *testing.T, method, path, key string, body any, auth bool
 	if err != nil {
 		t.Fatal(err)
 	}
-	if auth {
+	switch creds {
+	case validCredentials:
 		rq.SetBasicAuth(p.ShopID, p.SecretKey)
-	} else {
+	case wrongCredentials:
 		rq.SetBasicAuth(p.ShopID, "wrong_"+p.SecretKey)
+	case noCredentials:
 	}
 	if body != nil {
 		rq.Header.Set("Content-Type", "application/json")
@@ -57,7 +71,7 @@ func (p Provider) do(t *testing.T, method, path, key string, body any, auth bool
 		t.Fatalf("%s %s: HTTP %d, body is not JSON: %s", method, path, resp.StatusCode, raw)
 	}
 	t.Logf("%s %s -> %d", method, path, resp.StatusCode)
-	return response{Status: resp.StatusCode, Body: decoded}
+	return response{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: decoded}
 }
 
 func NewKey() string {
@@ -81,7 +95,7 @@ func Run(t *testing.T, p Provider) {
 	key := NewKey()
 
 	t.Run("create payment returns pending payment with redirect", func(t *testing.T) {
-		r := p.do(t, http.MethodPost, "/payments", key, PaymentBody("1500.00"), true)
+		r := p.do(t, http.MethodPost, "/payments", key, PaymentBody("1500.00"), validCredentials)
 		expectStatus(t, r, http.StatusOK)
 		created = r.Body
 		checkPayment(t, created, "pending")
@@ -107,7 +121,7 @@ func Run(t *testing.T, p Provider) {
 	id, _ := created["id"].(string)
 
 	t.Run("repeated request with the same idempotence key returns the same payment", func(t *testing.T) {
-		r := p.do(t, http.MethodPost, "/payments", key, PaymentBody("1500.00"), true)
+		r := p.do(t, http.MethodPost, "/payments", key, PaymentBody("1500.00"), validCredentials)
 		expectStatus(t, r, http.StatusOK)
 		if r.Body["id"] != id {
 			t.Errorf("id %v, want %s", r.Body["id"], id)
@@ -115,7 +129,7 @@ func Run(t *testing.T, p Provider) {
 	})
 
 	t.Run("get payment by id", func(t *testing.T) {
-		r := p.do(t, http.MethodGet, "/payments/"+url.PathEscape(id), "", nil, true)
+		r := p.do(t, http.MethodGet, "/payments/"+url.PathEscape(id), "", nil, validCredentials)
 		expectStatus(t, r, http.StatusOK)
 		checkPayment(t, r.Body, "pending")
 		if r.Body["id"] != id {
@@ -124,23 +138,52 @@ func Run(t *testing.T, p Provider) {
 	})
 
 	t.Run("missing idempotence key is invalid_request", func(t *testing.T) {
-		r := p.do(t, http.MethodPost, "/payments", "", PaymentBody("1500.00"), true)
+		r := p.do(t, http.MethodPost, "/payments", "", PaymentBody("1500.00"), validCredentials)
 		expectError(t, r, http.StatusBadRequest, "invalid_request")
 	})
 
 	t.Run("invalid amount is invalid_request", func(t *testing.T) {
-		r := p.do(t, http.MethodPost, "/payments", NewKey(), PaymentBody("-1"), true)
+		r := p.do(t, http.MethodPost, "/payments", NewKey(), PaymentBody("-1"), validCredentials)
 		expectError(t, r, http.StatusBadRequest, "invalid_request")
 	})
 
-	t.Run("wrong secret key is 401", func(t *testing.T) {
-		r := p.do(t, http.MethodGet, "/payments/"+url.PathEscape(id), "", nil, false)
-		expectError(t, r, http.StatusUnauthorized, "")
+	t.Run("wrong secret key for an existing payment is invalid_credentials", func(t *testing.T) {
+		r := p.do(t, http.MethodGet, "/payments/"+url.PathEscape(id), "", nil, wrongCredentials)
+		expectError(t, r, http.StatusUnauthorized, "invalid_credentials")
 	})
 
 	t.Run("unknown payment is not_found", func(t *testing.T) {
-		r := p.do(t, http.MethodGet, "/payments/2f000000-000f-5000-9000-000000000000", "", nil, true)
+		r := p.do(t, http.MethodGet, "/payments/"+unknownPaymentID, "", nil, validCredentials)
 		expectError(t, r, http.StatusNotFound, "not_found")
+	})
+
+	runPublic(t, p)
+}
+
+func RunPublic(t *testing.T, p Provider) {
+	if p.ShopID == "" {
+		p.ShopID = "000000"
+	}
+	if p.SecretKey == "" {
+		p.SecretKey = "test_invalid"
+	}
+	runPublic(t, p)
+}
+
+func runPublic(t *testing.T, p Provider) {
+	t.Run("request without authorization is invalid_credentials", func(t *testing.T) {
+		r := p.do(t, http.MethodGet, "/payments/"+unknownPaymentID, "", nil, noCredentials)
+		expectError(t, r, http.StatusUnauthorized, "invalid_credentials")
+	})
+
+	t.Run("create payment with wrong credentials is invalid_credentials", func(t *testing.T) {
+		r := p.do(t, http.MethodPost, "/payments", NewKey(), PaymentBody("1500.00"), wrongCredentials)
+		expectError(t, r, http.StatusUnauthorized, "invalid_credentials")
+	})
+
+	t.Run("get payment with wrong credentials is invalid_credentials", func(t *testing.T) {
+		r := p.do(t, http.MethodGet, "/payments/"+unknownPaymentID, "", nil, wrongCredentials)
+		expectError(t, r, http.StatusUnauthorized, "invalid_credentials")
 	})
 }
 
@@ -174,6 +217,9 @@ func expectStatus(t *testing.T, r response, status int) {
 func expectError(t *testing.T, r response, status int, code string) {
 	t.Helper()
 	expectStatus(t, r, status)
+	if media, _, err := mime.ParseMediaType(r.ContentType); err != nil || media != "application/json" {
+		t.Errorf("Content-Type %q, want application/json", r.ContentType)
+	}
 	if r.Body["type"] != "error" {
 		t.Errorf("type %v, want error", r.Body["type"])
 	}
