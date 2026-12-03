@@ -1,0 +1,82 @@
+name: lab8
+
+services:
+  mongo:
+    image: mongo:7
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  migrations:
+    image: mongo:7
+    restart: "no"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    volumes:
+      - ../project/VitaLineClinic/migrations/mongo/001-init.js:/migrations/001-init.js:ro
+    command: ["mongosh", "mongodb://mongo:27017/vitaline_clinic", "/migrations/001-init.js"]
+
+  yookassa-mock:
+    image: vitaline-lab8-yookassa-mock:local
+    build:
+      context: .
+      target: yookassa-mock
+    profiles: [mock]
+    environment:
+      MOCK_SHOP_ID: "100500"
+      MOCK_SECRET_KEY: test_mock_secret_key
+      MOCK_PUBLIC_URL: http://localhost:${MOCK_PORT:-19095}
+      MOCK_LATENCY_MS: ${MOCK_LATENCY_MS:-150}
+      MOCK_JITTER_MS: ${MOCK_JITTER_MS:-100}
+    ports:
+      - "${MOCK_PORT:-19095}:8080"
+
+  api:
+    image: vitaline-lab8-api:local
+    build:
+      context: ../project/VitaLineClinic
+    command: ["api"]
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    environment:
+      VITALINE_ENV: lab8-${PAYMENTS_MODE:-mock}
+      VITALINE_DATABASE_DRIVER: mongodb
+      DATABASE_URL: mongodb://mongo:27017
+      MONGODB_DATABASE: vitaline_clinic
+      VITALINE_LOG_FILE: /app/logs/backend.log
+      VITALINE_LOG_LEVEL: ${VITALINE_LOG_LEVEL:-info}
+      VITALINE_PAYMENTS_MODE: ${PAYMENTS_MODE:-mock}
+      VITALINE_PAYMENTS_MOCK_URL: http://yookassa-mock:8080/v3
+      VITALINE_PAYMENTS_RETURN_URL: http://localhost:${GUI_PORT:-18090}/payments
+      YOOKASSA_SHOP_ID: ${YOOKASSA_SHOP_ID:-}
+      YOOKASSA_SECRET_KEY: ${YOOKASSA_SECRET_KEY:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "${API_PORT:-18080}:8080"
+
+  gui:
+    image: vitaline-lab8-api:local
+    command: ["gui"]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      VITALINE_GUI_ADDRESS: :8090
+      VITALINE_GUI_API_BASE_URL: http://api:8080
+      VITALINE_LOG_FILE: /app/logs/gui.log
+    ports:
+      - "${GUI_PORT:-18090}:8090"
+
+volumes:
+  mongo-data:

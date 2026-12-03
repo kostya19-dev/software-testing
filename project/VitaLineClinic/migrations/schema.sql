@@ -77,6 +77,9 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE INDEX IF NOT EXISTS payments_appointment_idx
     ON payments (appointment_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS payments_status_idx
+    ON payments (status, created_at DESC);
+
 CREATE UNIQUE INDEX IF NOT EXISTS appointments_doctor_slot_unique
     ON appointments (doctor_id, appointment_date)
     WHERE status <> 'CANCELLED';

@@ -1,9 +1,3 @@
-// Package yookassa is the clinic's client of the YooKassa payment API v3.
-//
-// Contract: https://yookassa.ru/developers/api (copy of the used subset:
-// lab8/contract/yookassa-v3.yaml). The client does not know whether it talks to
-// the real API or to the mock server: the base URL and credentials come from the
-// project configuration (payments.mode = real | mock).
 package yookassa
 
 import (
@@ -71,8 +65,6 @@ func New(cfg Config) (*Client, error) {
 
 func (c *Client) Name() string { return c.cfg.Name }
 
-// Wire format of the API.
-
 type amount struct {
 	Value    string `json:"value"`
 	Currency string `json:"currency"`
@@ -114,7 +106,6 @@ type apiError struct {
 	RetryAfter  int    `json:"retry_after"`
 }
 
-// Error is returned for every unsuccessful exchange; it wraps domain.ErrPaymentProvider.
 type Error struct {
 	Status      int
 	Code        string
@@ -161,9 +152,6 @@ func (c *Client) GetPayment(ctx context.Context, providerPaymentID string) (usec
 	return p.toGateway()
 }
 
-// call performs the request and repeats it with the same Idempotence-Key while the
-// provider answers "result unknown" (202, 429, 5xx) or the network fails, as the
-// YooKassa documentation prescribes.
 func (c *Client) call(ctx context.Context, method, path, key string, body []byte, out any) error {
 	var lastErr error
 	for attempt := 1; attempt <= c.cfg.Attempts; attempt++ {
@@ -187,15 +175,18 @@ func (c *Client) call(ctx context.Context, method, path, key string, body []byte
 	return lastErr
 }
 
-// exchange returns the pause before a retry, or -1 when retrying makes no sense.
 func (c *Client) exchange(ctx context.Context, method, path, key string, body []byte, out any) (time.Duration, error) {
-	request, err := http.NewRequestWithContext(ctx, method, c.cfg.BaseURL+path, bytes.NewReader(body))
+	var payload io.Reader
+	if body != nil {
+		payload = bytes.NewReader(body)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, c.cfg.BaseURL+path, payload)
 	if err != nil {
 		return -1, err
 	}
 	request.SetBasicAuth(c.cfg.ShopID, c.cfg.SecretKey)
 	request.Header.Set("Accept", "application/json")
-	if body != nil {
+	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
 	if key != "" {
@@ -227,8 +218,6 @@ func (c *Client) exchange(ctx context.Context, method, path, key string, body []
 	return retryPause(response, e.RetryAfter), providerErr
 }
 
-// retryPause: 202 carries retry_after in milliseconds in the body, 429/5xx may carry
-// the standard Retry-After header in seconds; other statuses are not retried.
 func retryPause(response *http.Response, retryAfterMs int) time.Duration {
 	status := response.StatusCode
 	if status != http.StatusAccepted && status != http.StatusTooManyRequests && status < http.StatusInternalServerError {

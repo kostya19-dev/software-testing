@@ -77,20 +77,30 @@ func doctorMatches(doctor DoctorRow, query string) bool {
 		containsFold(doctor.Cabinet, query)
 }
 
-func decorateAppointments(rows []AppointmentRow, patients []PatientRow) []AppointmentRow {
-	patientByID := make(map[string]PatientRow, len(patients))
+func indexPatients(patients []PatientRow) map[string]PatientRow {
+	byID := make(map[string]PatientRow, len(patients))
 	for _, patient := range patients {
-		patientByID[patient.ID] = patient
+		byID[patient.ID] = patient
 	}
+	return byID
+}
+
+// names fills in patient and doctor names for a row that knows only their IDs.
+func names(patients map[string]PatientRow, patientID, doctorID string) (patientName, patientEmail, doctorName, specialty string) {
+	if patient, ok := patients[patientID]; ok {
+		patientName, patientEmail = patient.FullName, patient.Email
+	}
+	if doctor, ok := doctorByID(doctorID); ok {
+		doctorName, specialty = doctor.FullName, doctor.Specialty
+	}
+	return patientName, patientEmail, doctorName, specialty
+}
+
+func decorateAppointments(rows []AppointmentRow, patients []PatientRow) []AppointmentRow {
+	byID := indexPatients(patients)
 	for i := range rows {
-		if patient, ok := patientByID[rows[i].PatientID]; ok {
-			rows[i].PatientName = patient.FullName
-			rows[i].PatientEmail = patient.Email
-		}
-		if doctor, ok := doctorByID(rows[i].DoctorID); ok {
-			rows[i].DoctorName = doctor.FullName
-			rows[i].DoctorSpecialty = doctor.Specialty
-		}
+		r := &rows[i]
+		r.PatientName, r.PatientEmail, r.DoctorName, r.DoctorSpecialty = names(byID, r.PatientID, r.DoctorID)
 	}
 	return rows
 }
@@ -106,37 +116,19 @@ func decorateSlots(rows []ScheduleSlotRow) []ScheduleSlotRow {
 }
 
 func decorateEmergencyRequests(rows []EmergencyRequestRow, patients []PatientRow) []EmergencyRequestRow {
-	patientByID := make(map[string]PatientRow, len(patients))
-	for _, patient := range patients {
-		patientByID[patient.ID] = patient
-	}
+	byID := indexPatients(patients)
 	for i := range rows {
-		if patient, ok := patientByID[rows[i].PatientID]; ok {
-			rows[i].PatientName = patient.FullName
-			rows[i].PatientEmail = patient.Email
-		}
-		if doctor, ok := doctorByID(rows[i].DoctorID); ok {
-			rows[i].DoctorName = doctor.FullName
-			rows[i].DoctorSpecialty = doctor.Specialty
-		}
+		r := &rows[i]
+		r.PatientName, r.PatientEmail, r.DoctorName, r.DoctorSpecialty = names(byID, r.PatientID, r.DoctorID)
 	}
 	return rows
 }
 
 func decorateRescheduleOffers(rows []RescheduleOfferRow, patients []PatientRow) []RescheduleOfferRow {
-	patientByID := make(map[string]PatientRow, len(patients))
-	for _, patient := range patients {
-		patientByID[patient.ID] = patient
-	}
+	byID := indexPatients(patients)
 	for i := range rows {
-		if patient, ok := patientByID[rows[i].PatientID]; ok {
-			rows[i].PatientName = patient.FullName
-			rows[i].PatientEmail = patient.Email
-		}
-		if doctor, ok := doctorByID(rows[i].DoctorID); ok {
-			rows[i].DoctorName = doctor.FullName
-			rows[i].DoctorSpecialty = doctor.Specialty
-		}
+		r := &rows[i]
+		r.PatientName, r.PatientEmail, r.DoctorName, r.DoctorSpecialty = names(byID, r.PatientID, r.DoctorID)
 	}
 	return rows
 }

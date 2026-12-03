@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 )
 
 type fakeGateway struct {
+	mu       sync.Mutex
+	delay    time.Duration
 	created  []GatewayPaymentRequest
 	status   domain.PaymentStatus
 	reason   string
@@ -22,6 +25,9 @@ type fakeGateway struct {
 func (g *fakeGateway) Name() string { return "fake" }
 
 func (g *fakeGateway) CreatePayment(_ context.Context, rq GatewayPaymentRequest) (GatewayPayment, error) {
+	time.Sleep(g.delay)
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.err != nil {
 		return GatewayPayment{}, g.err
 	}
@@ -37,29 +43,50 @@ func (g *fakeGateway) GetPayment(_ context.Context, id string) (GatewayPayment, 
 	return GatewayPayment{ID: id, Status: g.status, CancellationReason: g.reason}, nil
 }
 
-type memoryPayments map[uuid.UUID]*domain.Payment
+type memoryPayments struct {
+	mu   sync.Mutex
+	byID map[uuid.UUID]*domain.Payment
+}
 
-func (m memoryPayments) Save(_ context.Context, p *domain.Payment) error {
+func (m *memoryPayments) Save(_ context.Context, p *domain.Payment) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	m[p.ID] = p
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.byID[p.ID] = p
 	return nil
 }
 
-func (m memoryPayments) Update(ctx context.Context, p *domain.Payment) error { return m.Save(ctx, p) }
+func (m *memoryPayments) Update(ctx context.Context, p *domain.Payment) error { return m.Save(ctx, p) }
 
-func (m memoryPayments) FindByID(_ context.Context, id uuid.UUID) (*domain.Payment, error) {
-	if p, ok := m[id]; ok {
+func (m *memoryPayments) FindByID(_ context.Context, id uuid.UUID) (*domain.Payment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.byID[id]; ok {
 		return p, nil
 	}
 	return nil, domain.ErrNotFound
 }
 
-func (m memoryPayments) FindByAppointment(_ context.Context, id uuid.UUID) ([]*domain.Payment, error) {
+func (m *memoryPayments) FindByAppointment(_ context.Context, id uuid.UUID) ([]*domain.Payment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var result []*domain.Payment
-	for _, p := range m {
+	for _, p := range m.byID {
 		if p.AppointmentID == id {
+			result = append(result, p)
+		}
+	}
+	return result, nil
+}
+
+func (m *memoryPayments) FindByStatus(_ context.Context, status domain.PaymentStatus) ([]*domain.Payment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var result []*domain.Payment
+	for _, p := range m.byID {
+		if p.Status == status {
 			result = append(result, p)
 		}
 	}
@@ -73,7 +100,7 @@ func newPaymentFixture(t *testing.T) (*PaymentService, *fakeGateway, *domain.App
 	apps.appointments[appointment.ID] = appointment
 	gateway := &fakeGateway{status: domain.PaymentPending}
 	price := domain.Money{Kopecks: 150000, Currency: "RUB"}
-	service := NewPaymentService(memoryPayments{}, apps, gateway, PaymentSettings{Price: price, ReturnURL: "http://clinic.test/payments"})
+	service := NewPaymentService(&memoryPayments{byID: map[uuid.UUID]*domain.Payment{}}, apps, gateway, PaymentSettings{Price: price, ReturnURL: "http://clinic.test/payments"})
 	return service, gateway, appointment
 }
 
@@ -109,6 +136,39 @@ func TestPaymentCreateReusesPendingPayment(t *testing.T) {
 	}
 }
 
+func TestPaymentConcurrentClicksCreateOnePayment(t *testing.T) {
+	service, gateway, appointment := newPaymentFixture(t)
+	gateway.delay = 20 * time.Millisecond
+
+	const clicks = 8
+	ids := make(chan uuid.UUID, clicks)
+	var wg sync.WaitGroup
+	for range clicks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p, err := service.Create(context.Background(), CreatePaymentDTO{AppointmentID: appointment.ID})
+			if err != nil {
+				t.Errorf("create: %v", err)
+				return
+			}
+			ids <- p.ID
+		}()
+	}
+	wg.Wait()
+	close(ids)
+
+	first := <-ids
+	for id := range ids {
+		if id != first {
+			t.Fatalf("concurrent clicks created different payments: %s and %s", first, id)
+		}
+	}
+	if len(gateway.created) != 1 {
+		t.Fatalf("provider called %d times, want 1", len(gateway.created))
+	}
+}
+
 func TestPaymentRefreshUpdatesStatusAndForbidsSecondPayment(t *testing.T) {
 	service, gateway, appointment := newPaymentFixture(t)
 	created, _ := service.Create(context.Background(), CreatePaymentDTO{AppointmentID: appointment.ID})
@@ -123,6 +183,26 @@ func TestPaymentRefreshUpdatesStatusAndForbidsSecondPayment(t *testing.T) {
 	}
 	if _, err := service.Create(context.Background(), CreatePaymentDTO{AppointmentID: appointment.ID}); !errors.Is(err, domain.ErrAlreadyPaid) {
 		t.Fatalf("second payment: got %v, want ErrAlreadyPaid", err)
+	}
+}
+
+func TestPaymentGetByStatusListsOnlyThatStatus(t *testing.T) {
+	service, gateway, appointment := newPaymentFixture(t)
+	created, _ := service.Create(context.Background(), CreatePaymentDTO{AppointmentID: appointment.ID})
+
+	if paid, err := service.GetByStatus(context.Background(), domain.PaymentSucceeded); err != nil || len(paid) != 0 {
+		t.Fatalf("pending payment listed as paid: %+v %v", paid, err)
+	}
+	gateway.status = domain.PaymentSucceeded
+	if _, err := service.Refresh(context.Background(), created.ID); err != nil {
+		t.Fatal(err)
+	}
+	paid, err := service.GetByStatus(context.Background(), domain.PaymentSucceeded)
+	if err != nil || len(paid) != 1 || paid[0].AppointmentID != appointment.ID {
+		t.Fatalf("paid payments: %+v %v", paid, err)
+	}
+	if _, err := service.GetByStatus(context.Background(), "PAID"); !errors.As(err, new(*domain.ValidationError)) {
+		t.Fatalf("unknown status: got %v, want validation error", err)
 	}
 }
 
@@ -159,7 +239,7 @@ func TestParseMoney(t *testing.T) {
 			t.Errorf("ParseMoney(%q) = %d, %v; want %d", input, m.Kopecks, err, want)
 		}
 	}
-	for _, bad := range []string{"", "1.234", "-5.00", "abc", ".50"} {
+	for _, bad := range []string{"", "1.234", "-5.00", "abc", ".50", "+5", "1.-5", "1 000"} {
 		if _, err := domain.ParseMoney(bad, "RUB"); err == nil {
 			t.Errorf("ParseMoney(%q) must fail", bad)
 		}

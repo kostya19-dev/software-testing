@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// Payment modes. The clinic always speaks the YooKassa API v3 contract; the mode
-// only selects which endpoint and credentials are used.
 const (
 	PaymentsDisabled = "disabled"
 	PaymentsMock     = "mock"
@@ -16,7 +14,6 @@ const (
 )
 
 type PaymentsConfig struct {
-	// Mode is mock (YooKassa mock server), real (api.yookassa.ru) or disabled.
 	Mode             string           `json:"mode"`
 	AppointmentPrice string           `json:"appointment_price"`
 	Currency         string           `json:"currency"`
@@ -32,7 +29,6 @@ type ProviderEndpoint struct {
 	SecretKey string `json:"secret_key"`
 }
 
-// Endpoint returns the endpoint of the selected mode.
 func (p PaymentsConfig) Endpoint() ProviderEndpoint {
 	if p.Mode == PaymentsReal {
 		return p.Real

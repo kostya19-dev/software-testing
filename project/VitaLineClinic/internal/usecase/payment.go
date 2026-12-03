@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,9 +11,8 @@ import (
 	"vitaline-clinic/internal/domain"
 )
 
-// PaymentGateway is the contract of the external payment service as the clinic sees it.
-// It is implemented by the YooKassa client; the same client talks either to the real
-// API or to the mock server, depending on the configuration.
+const saveTimeout = 5 * time.Second
+
 type PaymentGateway interface {
 	Name() string
 	CreatePayment(ctx context.Context, request GatewayPaymentRequest) (GatewayPayment, error)
@@ -41,6 +41,7 @@ type PaymentRepository interface {
 	Update(ctx context.Context, payment *domain.Payment) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Payment, error)
 	FindByAppointment(ctx context.Context, appointmentID uuid.UUID) ([]*domain.Payment, error)
+	FindByStatus(ctx context.Context, status domain.PaymentStatus) ([]*domain.Payment, error)
 }
 
 type CreatePaymentDTO struct {
@@ -67,6 +68,7 @@ type IPaymentService interface {
 	Create(ctx context.Context, dto CreatePaymentDTO) (PaymentResponseDTO, error)
 	GetByID(ctx context.Context, id uuid.UUID) (PaymentResponseDTO, error)
 	GetByAppointment(ctx context.Context, appointmentID uuid.UUID) ([]PaymentResponseDTO, error)
+	GetByStatus(ctx context.Context, status domain.PaymentStatus) ([]PaymentResponseDTO, error)
 	Refresh(ctx context.Context, id uuid.UUID) (PaymentResponseDTO, error)
 }
 
@@ -81,6 +83,7 @@ type PaymentService struct {
 	gateway      PaymentGateway
 	settings     PaymentSettings
 	now          func() time.Time
+	inFlight     appointmentLocks
 }
 
 func NewPaymentService(payments PaymentRepository, appointments AppointmentRepository, gateway PaymentGateway, settings PaymentSettings) *PaymentService {
@@ -93,12 +96,13 @@ func NewPaymentService(payments PaymentRepository, appointments AppointmentRepos
 	}
 }
 
-// Create starts the payment of an appointment. A pending payment is reused, so a
-// repeated click on "pay" does not charge the patient twice.
 func (s *PaymentService) Create(ctx context.Context, dto CreatePaymentDTO) (PaymentResponseDTO, error) {
 	if dto.AppointmentID == uuid.Nil {
 		return PaymentResponseDTO{}, domain.NewValidationError("appointment_id", "не может быть пустым")
 	}
+	unlock := s.inFlight.lock(dto.AppointmentID)
+	defer unlock()
+
 	appointment, err := s.appointments.FindByID(ctx, dto.AppointmentID)
 	if err != nil {
 		return PaymentResponseDTO{}, err
@@ -145,8 +149,7 @@ func (s *PaymentService) Create(ctx context.Context, dto CreatePaymentDTO) (Paym
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
-	// The provider has already created the payment: store it even if the caller gave up
-	// waiting, otherwise the clinic would lose track of a payment the patient can pay.
+
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
 	if err := s.payments.Save(saveCtx, payment); err != nil {
@@ -155,10 +158,6 @@ func (s *PaymentService) Create(ctx context.Context, dto CreatePaymentDTO) (Paym
 	return toPaymentResponse(payment), nil
 }
 
-const saveTimeout = 5 * time.Second
-
-// returnURL adds the payment id, so the page the provider returns the payer to
-// knows which payment to check.
 func returnURL(base string, id uuid.UUID) string {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -198,14 +197,20 @@ func (s *PaymentService) GetByAppointment(ctx context.Context, appointmentID uui
 	if err != nil {
 		return nil, err
 	}
-	result := make([]PaymentResponseDTO, 0, len(payments))
-	for _, p := range payments {
-		result = append(result, toPaymentResponse(p))
-	}
-	return result, nil
+	return toPaymentResponses(payments), nil
 }
 
-// Refresh asks the provider for the current status of a payment that is not final yet.
+func (s *PaymentService) GetByStatus(ctx context.Context, status domain.PaymentStatus) ([]PaymentResponseDTO, error) {
+	if !domain.IsValidPaymentStatus(status) {
+		return nil, domain.NewValidationError("status", "поддерживаются PENDING, WAITING_FOR_CAPTURE, SUCCEEDED и CANCELED")
+	}
+	payments, err := s.payments.FindByStatus(ctx, status)
+	if err != nil {
+		return nil, err
+	}
+	return toPaymentResponses(payments), nil
+}
+
 func (s *PaymentService) Refresh(ctx context.Context, id uuid.UUID) (PaymentResponseDTO, error) {
 	payment, err := s.payments.FindByID(ctx, id)
 	if err != nil {
@@ -228,6 +233,49 @@ func (s *PaymentService) Refresh(ctx context.Context, id uuid.UUID) (PaymentResp
 		return PaymentResponseDTO{}, err
 	}
 	return toPaymentResponse(payment), nil
+}
+
+type appointmentLocks struct {
+	mu    sync.Mutex
+	locks map[uuid.UUID]*appointmentLock
+}
+
+type appointmentLock struct {
+	sync.Mutex
+	holders int
+}
+
+func (l *appointmentLocks) lock(id uuid.UUID) (unlock func()) {
+	l.mu.Lock()
+	if l.locks == nil {
+		l.locks = map[uuid.UUID]*appointmentLock{}
+	}
+	entry, ok := l.locks[id]
+	if !ok {
+		entry = &appointmentLock{}
+		l.locks[id] = entry
+	}
+	entry.holders++
+	l.mu.Unlock()
+
+	entry.Lock()
+	return func() {
+		entry.Unlock()
+		l.mu.Lock()
+		entry.holders--
+		if entry.holders == 0 {
+			delete(l.locks, id)
+		}
+		l.mu.Unlock()
+	}
+}
+
+func toPaymentResponses(payments []*domain.Payment) []PaymentResponseDTO {
+	result := make([]PaymentResponseDTO, 0, len(payments))
+	for _, p := range payments {
+		result = append(result, toPaymentResponse(p))
+	}
+	return result
 }
 
 func toPaymentResponse(p *domain.Payment) PaymentResponseDTO {

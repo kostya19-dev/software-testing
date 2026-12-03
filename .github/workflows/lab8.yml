@@ -1,0 +1,182 @@
+name: Lab 8 - payment integration (YooKassa), E2E with mock and real service
+
+on:
+  push:
+    paths:
+      - '.github/workflows/lab8.yml'
+      - 'lab4/**'
+      - 'lab8/**'
+      - 'project/VitaLineClinic/**'
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: 'Time scale of the fixed load test (1 = 8 minutes)'
+        default: '0.1'
+      real_runner:
+        description: 'Runner label for the real-service job (api.yookassa.ru must be reachable)'
+        default: 'ubuntu-24.04'
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests (clinic, YooKassa client, mock server, contract on mock)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: lab8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: project/VitaLineClinic/go.mod
+          cache-dependency-path: |
+            project/VitaLineClinic/go.sum
+            lab8/go.mod
+      - run: make check
+
+  e2e:
+    name: E2E (${{ matrix.mode }})
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [mock, real]
+    runs-on: ${{ matrix.mode == 'real' && (inputs.real_runner || 'ubuntu-24.04') || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: lab8
+    env:
+      YOOKASSA_SHOP_ID: ${{ secrets.YOOKASSA_SHOP_ID }}
+      YOOKASSA_SECRET_KEY: ${{ secrets.YOOKASSA_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: project/VitaLineClinic/go.mod
+          cache-dependency-path: lab8/go.mod
+
+      - name: Decide whether the mode can run
+        id: gate
+        run: |
+          if [ "${{ matrix.mode }}" = real ] && [ -z "$YOOKASSA_SHOP_ID" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=E2E real skipped::Нет секретов YOOKASSA_SHOP_ID / YOOKASSA_SECRET_KEY тестового магазина"
+            echo "### E2E с реальной ЮKassa пропущен: не заданы секреты YOOKASSA_SHOP_ID / YOOKASSA_SECRET_KEY" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Start stand (payments.mode=${{ matrix.mode }})
+        if: steps.gate.outputs.run == 'true'
+        run: make up-${{ matrix.mode }}
+
+      - name: Contract tests of the provider (${{ matrix.mode }})
+        if: steps.gate.outputs.run == 'true'
+        run: make contract-${{ matrix.mode }}
+
+      - name: E2E scenario "pay for an appointment"
+        if: steps.gate.outputs.run == 'true'
+        run: make test-e2e MODE=${{ matrix.mode }}
+
+      - name: Requests the clinic sent to the mock
+        if: ${{ always() && matrix.mode == 'mock' && steps.gate.outputs.run == 'true' }}
+        run: |
+          mkdir -p reports/mock
+          curl -fsS 'http://localhost:19095/__mock/requests?limit=500' > reports/mock/mock-requests.json || true
+          curl -fsS 'http://localhost:19095/__mock/stats' > reports/mock/mock-stats.json || true
+
+      - name: Stand logs
+        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        run: |
+          mkdir -p reports/${{ matrix.mode }}
+          docker compose --profile mock logs --no-color > reports/${{ matrix.mode }}/stand.log 2>&1 || true
+          grep -m1 'payments configured' reports/${{ matrix.mode }}/stand.log || true
+
+      - name: Test summary
+        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        run: |
+          {
+            echo "### E2E и контракт: режим ${{ matrix.mode }}"
+            echo
+            echo "| Набор | Тестов | Ошибок | Пропущено |"
+            echo "| --- | ---: | ---: | ---: |"
+            for f in reports/${{ matrix.mode }}/*.xml; do
+              [ -f "$f" ] || continue
+              t=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | tr -dc 0-9)
+              e=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | tr -dc 0-9)
+              s=$(grep -o 'skipped="[0-9]*"' "$f" | head -1 | tr -dc 0-9)
+              echo "| $(basename "$f" .xml) | $t | $e | ${s:-0} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reports
+        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab8-e2e-${{ matrix.mode }}-${{ github.run_id }}
+          path: lab8/reports/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop stand
+        if: ${{ always() && steps.gate.outputs.run == 'true' }}
+        run: make down
+
+  load:
+    name: Fixed load (lab 4) with the YooKassa mock
+    needs: e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: lab8
+    env:
+      API_CPUS: '1.0'
+      MONGO_CPUS: '1.0'
+      LOADGEN_CPUS: '1.0'
+      MOCK_CPUS: '0.5'
+      PROMETHEUS_CPUS: '0.25'
+      EXPORTER_CPUS: '0.25'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: project/VitaLineClinic/go.mod
+          cache-dependency-path: |
+            lab4/go.sum
+            lab8/go.mod
+      - name: Images and runner
+        run: make load-setup
+      - name: Fixed load with payments through the mock
+        run: make load SCALE="${{ inputs.scale || '0.1' }}" LOAD_SCENARIOS=fixed
+      - name: Summary
+        if: ${{ always() }}
+        run: |
+          for s in results/*/summary.json; do
+            [ -f "$s" ] || continue
+            {
+              echo "### Нагрузка $(jq -r '.scenario // "fixed"' "$s")"
+              echo
+              echo '```json'
+              jq '{overall: .overall}' "$s" 2>/dev/null | head -40
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Upload load reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab8-load-${{ github.run_id }}
+          path: lab8/results/
+          if-no-files-found: warn
+          retention-days: 14

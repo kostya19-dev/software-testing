@@ -19,7 +19,6 @@ type recorded struct {
 	body                          map[string]any
 }
 
-// provider answers with the queued responses in order and records every request.
 type provider struct {
 	mu        sync.Mutex
 	requests  []recorded

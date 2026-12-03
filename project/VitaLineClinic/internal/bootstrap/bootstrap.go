@@ -68,7 +68,6 @@ func (s *useCases) Emergencies() usecase.IEmergencyService {
 	return s.emergencies
 }
 
-// Payments returns nil when payments.mode is "disabled".
 func (s *useCases) Payments() usecase.IPaymentService {
 	return s.payments
 }
@@ -186,8 +185,6 @@ func (a *App) connect(ctx context.Context, cfg appconfig.Config, logs *logging.I
 	return nil
 }
 
-// newPaymentService selects the YooKassa endpoint by payments.mode: the mock server
-// or the real API. Both are served by the same client and the same contract.
 func newPaymentService(store storage, cfg appconfig.PaymentsConfig) (usecase.IPaymentService, error) {
 	if cfg.Mode == appconfig.PaymentsDisabled {
 		return nil, nil

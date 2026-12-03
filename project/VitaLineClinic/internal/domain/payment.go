@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// PaymentStatus mirrors the payment lifecycle of the external payment provider.
 type PaymentStatus string
 
 const (
@@ -20,13 +20,10 @@ const (
 	PaymentCanceled          PaymentStatus = "CANCELED"
 )
 
-// ErrPaymentProvider means the external payment service failed or rejected the call.
 var ErrPaymentProvider = errors.New("платёжный сервис вернул ошибку")
 
-// ErrAlreadyPaid is returned when an appointment already has a successful payment.
 var ErrAlreadyPaid = errors.New("приём уже оплачен")
 
-// Payment is a clinic-side record of a payment made through the external provider.
 type Payment struct {
 	ID                 uuid.UUID
 	AppointmentID      uuid.UUID
@@ -58,7 +55,6 @@ func (p *Payment) Validate() error {
 	return nil
 }
 
-// Final reports whether the provider will not change the payment status anymore.
 func (p *Payment) Final() bool {
 	return p.Status == PaymentSucceeded || p.Status == PaymentCanceled
 }
@@ -71,34 +67,41 @@ func IsValidPaymentStatus(s PaymentStatus) bool {
 	return false
 }
 
-// Money is an amount in minor units (kopecks) with an ISO-4217 currency code.
 type Money struct {
 	Kopecks  int64
 	Currency string
 }
 
-// ParseMoney parses a decimal amount such as "1500.00" or "99.9".
 func ParseMoney(value, currency string) (Money, error) {
+	invalid := NewValidationError("amount", "ожидается сумма вида 1500.00")
 	whole, fraction, _ := strings.Cut(strings.TrimSpace(value), ".")
-	if whole == "" || len(fraction) > 2 {
-		return Money{}, NewValidationError("amount", "ожидается сумма вида 1500.00")
+	if !digits(whole) || len(fraction) > 2 || (fraction != "" && !digits(fraction)) {
+		return Money{}, invalid
 	}
 	fraction += strings.Repeat("0", 2-len(fraction))
 	rubles, err := strconv.ParseInt(whole, 10, 64)
-	if err != nil || rubles < 0 {
-		return Money{}, NewValidationError("amount", "ожидается сумма вида 1500.00")
+	if err != nil || rubles > math.MaxInt64/100-1 {
+		return Money{}, invalid
 	}
-	kopecks, err := strconv.ParseInt(fraction, 10, 64)
-	if err != nil || kopecks < 0 {
-		return Money{}, NewValidationError("amount", "ожидается сумма вида 1500.00")
-	}
+	kopecks, _ := strconv.ParseInt(fraction, 10, 64)
 	if strings.TrimSpace(currency) == "" {
 		return Money{}, NewValidationError("currency", "не может быть пустой")
 	}
 	return Money{Kopecks: rubles*100 + kopecks, Currency: currency}, nil
 }
 
-// Value formats the amount as the provider expects it: "1500.00".
+func digits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func (m Money) Value() string {
 	return fmt.Sprintf("%d.%02d", m.Kopecks/100, m.Kopecks%100)
 }

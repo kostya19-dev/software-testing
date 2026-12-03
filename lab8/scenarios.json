@@ -1,0 +1,27 @@
+{
+  "slo": {
+    "p95_ms": 500,
+    "failure_rate": 0.01
+  },
+  "scenarios": {
+    "fixed": {
+      "title": "Фиксированная нагрузка с оплатой через mock ЮKassa",
+      "kind": "constant",
+      "vus": 300,
+      "duration_s": 480,
+      "ramp_s": 60,
+      "warmup_s": 30,
+      "error_rate": 0,
+      "payment_share": 1
+    },
+    "fixed-nopay": {
+      "title": "Та же нагрузка без оплаты (эталон ЛР4/ЛР6)",
+      "kind": "constant",
+      "vus": 300,
+      "duration_s": 480,
+      "ramp_s": 60,
+      "warmup_s": 30,
+      "error_rate": 0
+    }
+  }
+}

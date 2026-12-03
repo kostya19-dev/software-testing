@@ -16,10 +16,6 @@ type createPaymentRequest struct {
 	AppointmentID uuid.UUID `json:"appointment_id"`
 }
 
-// handlePayments:
-//
-//	POST /api/payments                     start the payment of an appointment
-//	GET  /api/payments?appointment_id=...  payments of an appointment
 func (s *Server) handlePayments(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if !s.paymentsEnabled(w) {
 		return
@@ -29,6 +25,15 @@ func (s *Server) handlePayments(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 	switch r.Method {
 	case nethttp.MethodGet:
+		if status := strings.TrimSpace(r.URL.Query().Get("status")); status != "" {
+			payments, err := s.services.Payments.GetByStatus(ctx, domain.PaymentStatus(strings.ToUpper(status)))
+			if err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			writeJSON(w, nethttp.StatusOK, payments)
+			return
+		}
 		appointmentID, err := parseUUIDQuery(r, "appointment_id")
 		if err != nil {
 			writeAPIError(w, err)
@@ -57,10 +62,6 @@ func (s *Server) handlePayments(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 }
 
-// handlePaymentByID:
-//
-//	GET  /api/payments/{id}          stored payment
-//	POST /api/payments/{id}/refresh  ask the provider for the current status
 func (s *Server) handlePaymentByID(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if !s.paymentsEnabled(w) {
 		return
@@ -118,9 +119,6 @@ func (s *Server) paymentsEnabled(w nethttp.ResponseWriter) bool {
 	return true
 }
 
-// paymentOperationTimeout covers the call to the payment provider with retries
-// (3 attempts with a 10 s client timeout in the worst case would be too long for a
-// browser, so the provider client is cut by this deadline).
 const paymentOperationTimeout = 20 * time.Second
 
 func paymentContext(r *nethttp.Request) (context.Context, context.CancelFunc) {
