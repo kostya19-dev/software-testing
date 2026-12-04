@@ -76,11 +76,16 @@ func (r *PaymentRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain
 }
 
 func (r *PaymentRepository) FindByAppointment(ctx context.Context, appointmentID uuid.UUID) ([]*domain.Payment, error) {
+	return r.find(ctx, bson.M{"appointment_id": uuidString(appointmentID)})
+}
+
+func (r *PaymentRepository) FindByStatus(ctx context.Context, status domain.PaymentStatus) ([]*domain.Payment, error) {
+	return r.find(ctx, bson.M{"status": string(status)})
+}
+
+func (r *PaymentRepository) find(ctx context.Context, filter bson.M) ([]*domain.Payment, error) {
 	ctx = ensureContext(ctx)
-	cursor, err := r.collection.Find(ctx,
-		bson.M{"appointment_id": uuidString(appointmentID)},
-		options.Find().SetSort(bson.D{{Key: "created_at", Value: -1}}),
-	)
+	cursor, err := r.collection.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "created_at", Value: -1}}))
 	if err != nil {
 		return nil, fmt.Errorf("select payments: %w", err)
 	}

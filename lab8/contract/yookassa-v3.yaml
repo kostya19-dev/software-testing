@@ -1,0 +1,169 @@
+openapi: 3.0.3
+info:
+  title: YooKassa API v3 — подмножество, используемое VitaLine Clinic
+  version: "3"
+  description: |
+    Контракт взаимодействия клиники с платёжным сервисом ЮKassa.
+    Источник — официальная документация: https://yookassa.ru/developers/api
+    (объект платежа, создание платежа, информация о платеже, формат ошибок,
+    идемпотентность: https://yookassa.ru/developers/using-api/interaction-format).
+
+    Для клиники сервис — «чёрный ящик»: известен только этот контракт.
+    Mock-сервер (lab8/internal/mock) реализует ровно это подмножество, а набор
+    lab8/contract/suite.go проверяет одно и то же поведение у mock-сервера и у
+    реального API тестового магазина.
+servers:
+  - url: https://api.yookassa.ru/v3
+    description: Реальный сервис (тестовый магазин, деньги не списываются)
+  - url: http://localhost:19095/v3
+    description: Mock-сервер ЛР8 (lab8/compose.yaml)
+security:
+  - shopAuth: []
+paths:
+  /payments:
+    post:
+      summary: Создание платежа
+      description: |
+        Повторный запрос с тем же Idempotence-Key и теми же параметрами в течение
+        24 часов возвращает тот же платёж. Если ответ — 202, 429 или 5xx, результат
+        неизвестен и запрос нужно повторить с тем же ключом.
+      parameters:
+        - $ref: '#/components/parameters/IdempotenceKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePaymentRequest' }
+            example:
+              amount: { value: "1500.00", currency: RUB }
+              capture: true
+              confirmation: { type: redirect, return_url: "http://localhost:18090/payments" }
+              description: "Оплата приёма 20.11.2026 10:00 UTC"
+              metadata: { payment_id: "6f1c…", appointment_id: "a2b9…" }
+      responses:
+        "200":
+          description: Платёж создан (или возвращён ранее созданный по тому же ключу)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        "202": { $ref: '#/components/responses/Processing' }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "429": { $ref: '#/components/responses/Error' }
+        "500": { $ref: '#/components/responses/Error' }
+  /payments/{payment_id}:
+    get:
+      summary: Информация о платеже
+      parameters:
+        - name: payment_id
+          in: path
+          required: true
+          schema: { type: string, maxLength: 36 }
+      responses:
+        "200":
+          description: Текущее состояние платежа
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        "401": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/Error' }
+        "500": { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    shopAuth:
+      type: http
+      scheme: basic
+      description: "Логин — shopId магазина, пароль — секретный ключ."
+  parameters:
+    IdempotenceKey:
+      name: Idempotence-Key
+      in: header
+      required: true
+      schema: { type: string, maxLength: 64 }
+  responses:
+    Error:
+      description: Ошибка
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Processing:
+      description: Запрос принят, но ещё обрабатывается; повторить через retry_after мс
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Amount:
+      type: object
+      required: [value, currency]
+      properties:
+        value: { type: string, pattern: '^\d+(\.\d{1,2})?$', example: "1500.00" }
+        currency: { type: string, example: RUB }
+    CreatePaymentRequest:
+      type: object
+      required: [amount, confirmation]
+      properties:
+        amount: { $ref: '#/components/schemas/Amount' }
+        capture: { type: boolean, description: "true — списать сразу, без waiting_for_capture" }
+        confirmation:
+          type: object
+          required: [type, return_url]
+          properties:
+            type: { type: string, enum: [redirect] }
+            return_url: { type: string, format: uri, maxLength: 2048 }
+        description: { type: string, maxLength: 128 }
+        metadata:
+          type: object
+          maxProperties: 16
+          additionalProperties: { type: string }
+    Payment:
+      type: object
+      required: [id, status, paid, amount, created_at, recipient, refundable, test]
+      properties:
+        id: { type: string, example: 2419a771-000f-5000-9000-1edaf29243f2 }
+        status: { type: string, enum: [pending, waiting_for_capture, succeeded, canceled] }
+        paid: { type: boolean }
+        amount: { $ref: '#/components/schemas/Amount' }
+        income_amount: { $ref: '#/components/schemas/Amount' }
+        confirmation:
+          type: object
+          description: Есть, пока платёж ждёт подтверждения пользователем
+          properties:
+            type: { type: string, enum: [redirect] }
+            return_url: { type: string }
+            confirmation_url: { type: string, format: uri }
+        created_at: { type: string, format: date-time }
+        captured_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        description: { type: string }
+        metadata: { type: object, additionalProperties: { type: string } }
+        payment_method:
+          type: object
+          properties:
+            type: { type: string, example: bank_card }
+            id: { type: string }
+            saved: { type: boolean }
+            title: { type: string }
+        recipient:
+          type: object
+          properties:
+            account_id: { type: string }
+            gateway_id: { type: string }
+        refundable: { type: boolean }
+        test: { type: boolean }
+        cancellation_details:
+          type: object
+          properties:
+            party: { type: string, enum: [yoo_money, payment_network, merchant] }
+            reason: { type: string, example: insufficient_funds }
+    Error:
+      type: object
+      required: [type, id, code]
+      properties:
+        type: { type: string, enum: [error] }
+        id: { type: string }
+        code:
+          type: string
+          enum: [invalid_request, invalid_credentials, forbidden, not_found, too_many_requests, internal_server_error, processing]
+        description: { type: string }
+        parameter: { type: string }
+        retry_after: { type: integer, description: мс, только для 202 }

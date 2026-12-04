@@ -70,7 +70,9 @@ func run() error {
 	metrics := newLiveMetrics(engine.Active)
 	api := clinic.NewClient(env("API_URL", "http://api:8080"), clinic.Observers{writer, metrics, stats})
 	engine.NewSession = func(id int) load.Session {
-		return clinic.NewPatient(api, id, plan.ErrorRate)
+		patient := clinic.NewPatient(api, id, plan.ErrorRate)
+		patient.PaymentShare = plan.PaymentShare
+		return patient
 	}
 
 	go serveMetrics(metrics)

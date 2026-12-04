@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -54,6 +55,7 @@ func NewServer(address, appName string, services Services, logger *slog.Logger) 
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", srv.handleRoot)
+	mux.Handle("/assets/", assetsHandler())
 	mux.HandleFunc("/patients", srv.handlePatients)
 	mux.HandleFunc("/patients/register", srv.handlePatientRegister)
 	mux.HandleFunc("/patients/delete", srv.handlePatientDelete)
@@ -192,6 +194,7 @@ func (s *Server) handleAppointments(w http.ResponseWriter, r *http.Request) {
 	vm.Patients = s.presenter.Patients(patients)
 	vm.Appointments = decorateAppointments(s.presenter.Appointments(appointments), vm.Patients)
 	vm.Appointments = filterAppointmentRows(vm.Appointments, vm.PatientSearch, vm.DoctorSearch)
+	s.markPaid(r.Context(), vm.Appointments)
 	vm.Doctors = filterDoctors(vm.DoctorSearch)
 	vm.DoctorOptions = allDoctors()
 	s.render(w, "appointments", vm)
@@ -427,7 +430,7 @@ func (s *Server) handleEmergencyCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.redirect(w, r, "/emergencies", "Срочная заявка создана: "+request.ID.String()+" ("+string(request.Status)+")", nil)
+	s.redirect(w, r, "/emergencies", "Срочная заявка создана, статус «"+statusLabel("emergency", request.Status)+"». ID: "+request.ID.String(), nil)
 }
 
 func (s *Server) handleRescheduleOfferAccept(w http.ResponseWriter, r *http.Request) {
@@ -525,11 +528,14 @@ func (s *Server) baseView(r *http.Request, active, title string) ViewModel {
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, vm ViewModel) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := parseTemplates().ExecuteTemplate(w, name, vm); err != nil {
+	var page bytes.Buffer
+	if err := pages.ExecuteTemplate(&page, name, vm); err != nil {
 		s.logger.Error("render gui template failed", "template", name, "error", err)
 		http.Error(w, "render template", http.StatusInternalServerError)
+		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = page.WriteTo(w)
 }
 
 func (s *Server) renderError(w http.ResponseWriter, r *http.Request, active, title string, err error) {
@@ -598,7 +604,7 @@ func (r *statusRecorder) WriteHeader(status int) {
 
 func parseUUID(value, field string) (uuid.UUID, error) {
 	if strings.TrimSpace(value) == "" {
-		return uuid.Nil, fmt.Errorf("флаг %s обязателен", field)
+		return uuid.Nil, fmt.Errorf("не указан %s", field)
 	}
 	id, err := uuid.Parse(strings.TrimSpace(value))
 	if err != nil {
@@ -650,6 +656,10 @@ func userError(err error) string {
 	}
 	if errors.Is(err, domain.ErrNotFound) {
 		return "Запись не найдена"
+	}
+	var backend *backendError
+	if errors.As(err, &backend) && backend.Status == http.StatusBadGateway {
+		return "Платёжный сервис не ответил. Запись не оплачена, попробуйте ещё раз через минуту."
 	}
 	return err.Error()
 }

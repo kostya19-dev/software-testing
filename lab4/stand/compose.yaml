@@ -1,3 +1,5 @@
+# Ресурсы закреплены количеством, а не номерами ядер: у каждого контейнера квота CPU
+# (cpus, переменные *_CPUS) и память (mem_limit = mem_reservation).
 x-pinned: &pinned
   restart: "no"
   labels:
@@ -8,8 +10,7 @@ services:
     <<: *pinned
     image: mongo:7
     command: ["--wiredTigerCacheSizeGB", "0.25"]
-    cpuset: "2,3"
-    cpus: 1.0
+    cpus: ${MONGO_CPUS:-1.0}
     mem_limit: 1g
     mem_reservation: 1g
     environment:
@@ -27,8 +28,7 @@ services:
     <<: *pinned
     image: ${API_IMAGE:?}
     command: ["api"]
-    cpuset: "0,1"
-    cpus: 1.0
+    cpus: ${API_CPUS:-1.0}
     mem_limit: 512m
     mem_reservation: 512m
     depends_on:
@@ -53,7 +53,7 @@ services:
   exporter:
     <<: *pinned
     image: ${EXPORTER_IMAGE:?}
-    cpuset: "6,7"
+    cpus: ${EXPORTER_CPUS:-0.25}
     mem_limit: 64m
     mem_reservation: 64m
     environment:
@@ -68,7 +68,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=1d
-    cpuset: "6,7"
+    cpus: ${PROMETHEUS_CPUS:-0.5}
     mem_limit: 768m
     mem_reservation: 768m
     depends_on: [exporter]
@@ -87,7 +87,7 @@ services:
     <<: *pinned
     image: ${LOADGEN_IMAGE:?}
     profiles: [load]
-    cpuset: "4,5"
+    cpus: ${LOADGEN_CPUS:-2.0}
     mem_limit: 2g
     mem_reservation: 2g
     user: "${HOST_UID:?}:${HOST_GID:?}"

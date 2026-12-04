@@ -47,6 +47,12 @@ var mistakes = map[Operation]mistake{
 	VisitHistory: func(ctx context.Context, c *Client, _ Identity) {
 		c.wrong(ctx, VisitHistory, http.MethodGet, "/api/visits?patient_id=", nil, http.StatusBadRequest)
 	},
+	Pay: func(ctx context.Context, c *Client, _ Identity) {
+		c.wrong(ctx, Pay, http.MethodPost, "/api/payments", paymentRequest{AppointmentID: unknownID}, http.StatusNotFound)
+	},
+	PaymentStatus: func(ctx context.Context, c *Client, _ Identity) {
+		c.wrong(ctx, PaymentStatus, http.MethodPost, "/api/payments/"+unknownID+"/refresh", nil, http.StatusNotFound)
+	},
 }
 
 func (c *Client) Mistake(ctx context.Context, operation Operation, who Identity) {

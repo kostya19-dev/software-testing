@@ -23,6 +23,8 @@ const (
 	StartVisit     Operation = "start_visit"
 	CompleteVisit  Operation = "complete_visit"
 	VisitHistory   Operation = "visit_history"
+	Pay            Operation = "pay_appointment"
+	PaymentStatus  Operation = "payment_status"
 )
 
 const requestTimeout = 10 * time.Second
@@ -42,6 +44,7 @@ type Observer interface {
 
 type Client struct {
 	base     string
+	provider *http.Client
 	http     *http.Client
 	observer Observer
 }
@@ -53,7 +56,10 @@ func NewClient(base string, observer Observer) *Client {
 		MaxIdleConnsPerHost: 4096,
 		IdleConnTimeout:     90 * time.Second,
 	}
-	return &Client{base: base, http: &http.Client{Transport: transport, Timeout: requestTimeout}, observer: observer}
+	provider := &http.Client{Transport: transport, Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	return &Client{base: base, http: &http.Client{Transport: transport, Timeout: requestTimeout}, provider: provider, observer: observer}
 }
 
 type call struct {

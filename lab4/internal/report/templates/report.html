@@ -96,7 +96,7 @@
 
 <h2>Окружение прогона</h2>
 <div class="scroll"><table>
-  <thead><tr><th>Компонент</th><th>Логические CPU</th><th>Квота CPU</th><th>Резерв RAM, МБ</th><th>Лимит RAM, МБ</th><th>Образ</th><th>ID образа</th></tr></thead>
-  <tbody>{{range $name, $s := .Run.Services}}<tr><td>{{$name}}</td><td>{{$s.Cpuset}}</td><td>{{if $s.CPUs}}{{$s.CPUs}}{{else}}—{{end}}</td><td>{{if $s.ReservedMB}}{{$s.ReservedMB}}{{else}}—{{end}}</td><td>{{$s.MemoryMB}}</td><td>{{$s.Image}}</td><td>{{slice $s.ImageID 7 19}}</td></tr>{{end}}</tbody>
+  <thead><tr><th>Компонент</th><th>Ядра (cpuset)</th><th>Квота CPU</th><th>Резерв RAM, МБ</th><th>Лимит RAM, МБ</th><th>Образ</th><th>ID образа</th></tr></thead>
+  <tbody>{{range $name, $s := .Run.Services}}<tr><td>{{$name}}</td><td>{{if $s.Cpuset}}{{$s.Cpuset}}{{else}}—{{end}}</td><td>{{if $s.CPUs}}{{$s.CPUs}}{{else}}—{{end}}</td><td>{{if $s.ReservedMB}}{{$s.ReservedMB}}{{else}}—{{end}}</td><td>{{$s.MemoryMB}}</td><td>{{$s.Image}}</td><td>{{slice $s.ImageID 7 19}}</td></tr>{{end}}</tbody>
 </table></div>
 {{template "foot"}}{{end}}

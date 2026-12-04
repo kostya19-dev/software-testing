@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,13 @@ import (
 )
 
 const backendTimeout = 3 * time.Second
+
+type backendError struct {
+	Status  int
+	Message string
+}
+
+func (e *backendError) Error() string { return e.Message }
 
 type backendAPI struct {
 	baseURL string
@@ -271,7 +279,7 @@ func (c *backendAPI) do(ctx context.Context, method, path string, query url.Valu
 	if resp.StatusCode >= 400 {
 		msg := readBackendError(resp.Body)
 		c.logger.Error("backend returned error", "method", method, "path", path, "status", resp.StatusCode, "error", msg)
-		return fmt.Errorf("backend вернул ошибку %d: %s", resp.StatusCode, msg)
+		return &backendError{Status: resp.StatusCode, Message: cmp.Or(msg, nethttp.StatusText(resp.StatusCode))}
 	}
 
 	if result == nil {

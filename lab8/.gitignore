@@ -1,0 +1,4 @@
+bin/
+reports/
+results/*/load/requests.csv.gz
+.env

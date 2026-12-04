@@ -176,13 +176,17 @@ func (c *Client) call(ctx context.Context, method, path, key string, body []byte
 }
 
 func (c *Client) exchange(ctx context.Context, method, path, key string, body []byte, out any) (time.Duration, error) {
-	request, err := http.NewRequestWithContext(ctx, method, c.cfg.BaseURL+path, bytes.NewReader(body))
+	var payload io.Reader
+	if body != nil {
+		payload = bytes.NewReader(body)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, c.cfg.BaseURL+path, payload)
 	if err != nil {
 		return -1, err
 	}
 	request.SetBasicAuth(c.cfg.ShopID, c.cfg.SecretKey)
 	request.Header.Set("Accept", "application/json")
-	if body != nil {
+	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
 	if key != "" {

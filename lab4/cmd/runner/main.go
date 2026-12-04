@@ -231,7 +231,11 @@ func printLimits(r *stand.Run) {
 		if s.CPUs > 0 {
 			quota = fmt.Sprintf("квота CPU %g", s.CPUs)
 		}
-		fmt.Printf("  %-11s CPU %-4s %-14s RAM резерв %d МБ, лимит %d МБ\n", name, s.Cpuset, quota, s.ReservedMB, s.MemoryMB)
+		cores := ""
+		if s.Cpuset != "" { // only manifests of old runs, pinned by core numbers
+			cores = "ядра " + s.Cpuset + "  "
+		}
+		fmt.Printf("  %-13s %s%-14s RAM резерв %d МБ, лимит %d МБ\n", name, cores, quota, s.ReservedMB, s.MemoryMB)
 	}
 }
 

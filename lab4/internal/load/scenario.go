@@ -23,21 +23,22 @@ type Slo struct {
 }
 
 type Scenario struct {
-	Name        string  `json:"-"`
-	Title       string  `json:"title"`
-	Kind        Kind    `json:"kind"`
-	Levels      []int   `json:"levels,omitempty"`
-	RampS       float64 `json:"ramp_s,omitempty"`
-	HoldS       float64 `json:"hold_s,omitempty"`
-	BaselineVUs int     `json:"baseline_vus,omitempty"`
-	PeakVUs     int     `json:"peak_vus,omitempty"`
-	WarmupS     float64 `json:"warmup_s,omitempty"`
-	OverloadS   float64 `json:"overload_s,omitempty"`
-	RecoveryS   float64 `json:"recovery_s,omitempty"`
-	VUs         int     `json:"vus,omitempty"`
-	DurationS   float64 `json:"duration_s,omitempty"`
-	ErrorRate   float64 `json:"error_rate"`
-	Slo         Slo     `json:"-"`
+	Name         string  `json:"-"`
+	Title        string  `json:"title"`
+	Kind         Kind    `json:"kind"`
+	Levels       []int   `json:"levels,omitempty"`
+	RampS        float64 `json:"ramp_s,omitempty"`
+	HoldS        float64 `json:"hold_s,omitempty"`
+	BaselineVUs  int     `json:"baseline_vus,omitempty"`
+	PeakVUs      int     `json:"peak_vus,omitempty"`
+	WarmupS      float64 `json:"warmup_s,omitempty"`
+	OverloadS    float64 `json:"overload_s,omitempty"`
+	RecoveryS    float64 `json:"recovery_s,omitempty"`
+	VUs          int     `json:"vus,omitempty"`
+	DurationS    float64 `json:"duration_s,omitempty"`
+	ErrorRate    float64 `json:"error_rate"`
+	PaymentShare float64 `json:"payment_share,omitempty"`
+	Slo          Slo     `json:"-"`
 }
 
 type Catalog struct {

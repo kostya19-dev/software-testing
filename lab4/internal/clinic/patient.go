@@ -27,6 +27,8 @@ type Patient struct {
 	firstDay   time.Time
 	slot       int
 	visitsLeft int
+
+	PaymentShare float64
 }
 
 func NewPatient(api *Client, vu int, errorRate float64) *Patient {
@@ -73,6 +75,9 @@ func (p *Patient) visitClinic(vu *load.VU) {
 		return p.api.Book(ctx, patientID, p.who.DoctorID, p.nextSlot())
 	})
 	if !p.think(vu) {
+		return
+	}
+	if appointmentID != "" && vu.Chance(p.PaymentShare) && !p.pay(vu, appointmentID) {
 		return
 	}
 	p.step(vu, MyAppointments, func() bool { return p.api.Appointments(ctx, patientID) })

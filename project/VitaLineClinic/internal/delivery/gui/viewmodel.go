@@ -27,6 +27,7 @@ type ViewModel struct {
 	DateTime      string
 	Reason        string
 	Payment       *PaymentView
+	Payments      []PaymentView
 }
 
 type PatientRow struct {
@@ -50,6 +51,7 @@ type AppointmentRow struct {
 	Date            string
 	Badge           string
 	Payable         bool
+	PaymentID       string
 }
 
 type ScheduleSlotRow struct {

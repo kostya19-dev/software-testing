@@ -75,11 +75,19 @@ func (r *PaymentRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain
 }
 
 func (r *PaymentRepository) FindByAppointment(ctx context.Context, appointmentID uuid.UUID) ([]*domain.Payment, error) {
+	return r.find(ctx, sq.Eq{"appointment_id": appointmentID})
+}
+
+func (r *PaymentRepository) FindByStatus(ctx context.Context, status domain.PaymentStatus) ([]*domain.Payment, error) {
+	return r.find(ctx, sq.Eq{"status": string(status)})
+}
+
+func (r *PaymentRepository) find(ctx context.Context, where sq.Eq) ([]*domain.Payment, error) {
 	ctx = ensureContext(ctx)
 	rows, err := r.sb.
 		Select(paymentColumns...).
 		From(tablePayments).
-		Where(sq.Eq{"appointment_id": appointmentID}).
+		Where(where).
 		OrderBy("created_at DESC").
 		QueryContext(ctx)
 	if err != nil {

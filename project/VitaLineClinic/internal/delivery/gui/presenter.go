@@ -8,10 +8,11 @@ import (
 )
 
 const (
-	dateLayout     = "2006-01-02"
-	timeLayout     = "15:04"
-	dateTimeLayout = "2006-01-02 15:04"
-	formTimeLayout = "2006-01-02T15:04"
+	dateLayout        = "2006-01-02"
+	timeLayout        = "15:04"
+	dateTimeLayout    = "02.01.2006 15:04"
+	displayDateLayout = "02.01.2006"
+	formTimeLayout    = "2006-01-02T15:04"
 )
 
 type Presenter struct{}
@@ -28,7 +29,7 @@ func (p *Presenter) Patients(items []usecase.PatientResponseDTO) []PatientRow {
 			FullName:  item.FullName,
 			Phone:     item.Phone,
 			Email:     item.Email,
-			BirthDate: item.BirthDate.Format(dateLayout),
+			BirthDate: item.BirthDate.Format(displayDateLayout),
 			CreatedAt: item.CreatedAt.Format(dateTimeLayout),
 		})
 	}
@@ -57,7 +58,7 @@ func (p *Presenter) ScheduleSlots(items []usecase.ScheduleSlotResponseDTO) []Sch
 		rows = append(rows, ScheduleSlotRow{
 			ID:        item.ID.String(),
 			DoctorID:  item.DoctorID.String(),
-			Date:      item.Date.Format(dateLayout),
+			Date:      item.Date.Format(displayDateLayout),
 			StartTime: item.StartTime.Format(timeLayout),
 			EndTime:   item.EndTime.Format(timeLayout),
 			Cabinet:   item.Cabinet,

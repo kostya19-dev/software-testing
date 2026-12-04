@@ -25,6 +25,15 @@ func (s *Server) handlePayments(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 	switch r.Method {
 	case nethttp.MethodGet:
+		if status := strings.TrimSpace(r.URL.Query().Get("status")); status != "" {
+			payments, err := s.services.Payments.GetByStatus(ctx, domain.PaymentStatus(strings.ToUpper(status)))
+			if err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			writeJSON(w, nethttp.StatusOK, payments)
+			return
+		}
 		appointmentID, err := parseUUIDQuery(r, "appointment_id")
 		if err != nil {
 			writeAPIError(w, err)

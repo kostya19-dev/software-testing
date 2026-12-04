@@ -10,3 +10,6 @@
 **/dist/
 *.log
 *.exe
+**/bin/
+*.test
+lab8/results/

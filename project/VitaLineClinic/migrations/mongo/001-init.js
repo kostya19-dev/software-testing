@@ -26,6 +26,7 @@ clinic.visits.createIndex({ appointment_id: 1 }, { unique: true });
 clinic.emergency_requests.createIndex({ status: 1, requested_date: 1 });
 clinic.reschedule_offers.createIndex({ emergency_request_id: 1, status: 1 });
 clinic.payments.createIndex({ appointment_id: 1, created_at: -1 });
+clinic.payments.createIndex({ status: 1, created_at: -1 });
 
 function upsertBatch(collection, docs) {
   for (let offset = 0; offset < docs.length; offset += batchSize) {
