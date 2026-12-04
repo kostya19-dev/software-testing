@@ -35,6 +35,8 @@ help:
 	  'make load SCALE=1     фиксированная нагрузка ЛР4 с mock-сервером (SCALE=1 — 8 минут)' \
 	  'make grafana          дашборд Grafana по результатам нагрузки: http://localhost:3000' \
 	  'make grafana-down     остановить Grafana' \
+	  'make status           контейнеры стенда и режим оплаты' \
+	  'make logs             последние логи API и mock-сервера' \
 	  'make down             остановить стенд и удалить данные'
 
 check:
